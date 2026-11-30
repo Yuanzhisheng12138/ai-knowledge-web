@@ -19,7 +19,13 @@ RUN pnpm build
 
 FROM nginx:1.27-alpine AS runtime
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# API_UPSTREAM 默认与 ai-knowledge-deploy 的 compose 服务名保持一致；运行时可通过环境变量覆盖。
+# NGINX_ENVSUBST_FILTER 限定只替换 API_UPSTREAM，避免误处理 nginx 自身的 $host 等变量。
+ENV API_UPSTREAM=server:8080 \
+    NGINX_ENVSUBST_FILTER=^API_UPSTREAM
+
+# 官方 nginx 镜像会在启动时用 envsubst 渲染 /etc/nginx/templates/*.template 到 conf.d
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 
 EXPOSE 80

@@ -109,10 +109,19 @@ pnpm preview
 
 ```bash
 docker build -t ai-knowledge-web .
+
+# 默认后端：http://server:8080（与 ai-knowledge-deploy 的 compose 服务名一致）
 docker run --rm -p 8080:80 ai-knowledge-web
+
+# 覆盖后端地址：只写 host:port，不要带协议
+docker run --rm -p 8080:80 -e API_UPSTREAM=api.internal:8080 ai-knowledge-web
 ```
 
-镜像为多阶段构建：Node 20 构建静态资源，nginx 托管 `dist/`，并配置了 SPA history 回退。`nginx.conf` 默认把 `/api/` 反代到 docker compose 服务名 `backend:8080`，并按 SSE 要求关闭了缓冲、延长了超时；如部署环境不同，请调整 upstream 与 `resolver`。
+镜像为多阶段构建：Node 20 构建静态资源，nginx 托管 `dist/`，并配置 SPA history 回退。`nginx.conf` 是 nginx 配置模板，镜像启动时由官方 entrypoint 通过 `envsubst` 渲染：
+
+- `API_UPSTREAM` 环境变量默认值为 `server:8080`（定义在 Dockerfile），模板会拼接为 `http://server:8080`，与 ai-knowledge-deploy 的 compose 服务名一致；也可在 compose 中通过 `environment: { API_UPSTREAM: server:8080 }` 覆盖。
+- `/api/` 反代已按 SSE 要求关闭缓冲并延长超时。
+- `resolver 127.0.0.11` 使用 Docker 内置 DNS；非 Docker / 非 compose 部署请同步调整 `resolver` 与 `API_UPSTREAM`。
 
 ## 质量与 CI
 
