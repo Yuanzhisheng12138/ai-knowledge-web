@@ -6,7 +6,8 @@ export interface Citation {
   document_id: EntityId
   document_name: string
   chunk_id: EntityId
-  page: number
+  /** 1 基页码；文档无页码信息（如 Markdown/TXT）时为 null。 */
+  page: number | null
   snippet: string
   score: number
 }

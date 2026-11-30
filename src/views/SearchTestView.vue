@@ -11,7 +11,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { useKnowledgeBaseStore } from '@/stores/knowledgeBase'
 import type { SearchResultItem } from '@/types'
-import { formatScore, scoreToPercent } from '@/utils/format'
+import { formatPageLabel, formatScore, scoreToPercent } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -206,8 +206,8 @@ function goChat(): void {
             <span class="rank">#{{ index + 1 }}</span>
             <el-icon class="doc-icon"><Document /></el-icon>
             <span class="doc-name">{{ item.document_name || '未知文档' }}</span>
-            <el-tag v-if="item.page" size="small" type="info" effect="plain">
-              第 {{ item.page }} 页
+            <el-tag size="small" type="info" effect="plain">
+              {{ formatPageLabel(item.page) }}
             </el-tag>
           </div>
 

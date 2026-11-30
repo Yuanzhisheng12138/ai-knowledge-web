@@ -2,7 +2,7 @@
 import { Document } from '@element-plus/icons-vue'
 
 import type { Citation } from '@/types'
-import { formatScore } from '@/utils/format'
+import { formatPageLabel, formatScore } from '@/utils/format'
 
 defineProps<{
   citations: Citation[]
@@ -26,8 +26,8 @@ defineProps<{
           <div class="citation-title">
             <el-icon class="doc-icon"><Document /></el-icon>
             <span class="doc-name">{{ citation.document_name || '未知文档' }}</span>
-            <el-tag v-if="citation.page" size="small" type="info" effect="plain">
-              第 {{ citation.page }} 页
+            <el-tag size="small" type="info" effect="plain">
+              {{ formatPageLabel(citation.page) }}
             </el-tag>
             <el-tag size="small" type="success" effect="plain">
               相关度 {{ formatScore(citation.score) }}

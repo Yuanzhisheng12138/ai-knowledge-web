@@ -24,7 +24,8 @@ export interface SearchResultItem {
   chunk_id: EntityId
   document_id: EntityId
   document_name: string
-  page: number
+  /** 1 基页码；文档无页码信息（如 Markdown/TXT）时为 null。 */
+  page: number | null
   content: string
   score: number
 }

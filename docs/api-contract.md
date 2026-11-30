@@ -196,7 +196,9 @@
 }
 ```
 
+- `page`：1 基页码；当文档没有页码信息（例如 Markdown / TXT）时为 JSON `null`，前端展示为「无页码」。
 - `score` 推荐为 `0~1` 的相关度；前端同时兼容 `0~100` 的百分数表示。
+- 关键词检索为 OR 语义：多词查询只要命中任一关键词即可召回，不会因部分词未命中而漏召回。
 
 ## 对话
 
@@ -265,6 +267,7 @@
 
 - `role` 取值：`user` | `assistant` | `system`
 - `citations` 为引用数组；后端若返回 JSON 字符串，前端也会兼容解析。
+- `citations[].page`：1 基页码；文档无页码信息（例如 Markdown / TXT）时为 JSON `null`，前端展示为「无页码」。
 
 ### POST /chat/sessions/{id}/messages
 
@@ -279,7 +282,7 @@
 | 事件名 | data |
 | --- | --- |
 | `delta` | `{"content":"..."}` 增量文本 |
-| `citations` | `{"citations":[{document_id,document_name,chunk_id,page,snippet,score}]}` |
+| `citations` | `{"citations":[{document_id,document_name,chunk_id,page,snippet,score}]}`，`page` 可为 `null` |
 | `done` | `{"message_id":1234}` 生成结束 |
 | `error` | `{"message":"..."}` 生成失败 |
 

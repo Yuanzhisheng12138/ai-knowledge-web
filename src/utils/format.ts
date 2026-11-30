@@ -43,6 +43,14 @@ export function formatScore(score?: number | null): string {
   return percent === null ? '—' : `${percent.toFixed(1)}%`
 }
 
+/** 页码标签：后端在文档无页码信息（如 Markdown/TXT）时返回 null。 */
+export function formatPageLabel(page?: number | null): string {
+  if (page === null || page === undefined || !Number.isFinite(page) || page < 1) {
+    return '无页码'
+  }
+  return `第 ${page} 页`
+}
+
 export function truncate(text: string, maxLength = 80): string {
   if (!text) return ''
   return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text
