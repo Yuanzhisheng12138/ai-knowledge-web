@@ -1,0 +1,925 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+
+import {
+  ChatDotRound,
+  Collection,
+  MagicStick,
+  Plus,
+  Promotion,
+  VideoPause,
+} from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { useRoute, useRouter } from 'vue-router'
+
+import { toApiError } from '@/api/http'
+import CitationList from '@/components/CitationList.vue'
+import { useChatStore } from '@/stores/chat'
+import { useKnowledgeBaseStore } from '@/stores/knowledgeBase'
+import type { ChatSession } from '@/types'
+import { formatDateTime } from '@/utils/format'
+
+const route = useRoute()
+const router = useRouter()
+const kbStore = useKnowledgeBaseStore()
+const chatStore = useChatStore()
+
+const selectedKbId = ref('')
+const selectedSessionId = ref('')
+const draft = ref('')
+const creating = ref(false)
+const initialized = ref(false)
+const messageListRef = ref<HTMLElement | null>(null)
+
+const currentKb = computed(
+  () => kbStore.items.find((item) => String(item.id) === selectedKbId.value) ?? null,
+)
+
+const hasSession = computed(() => chatStore.currentSessionId !== null)
+
+const sessionTitle = computed(() => {
+  if (chatStore.currentSession?.title) return chatStore.currentSession.title
+  return selectedSessionId.value ? '历史会话' : '新对话'
+})
+
+const canSend = computed(
+  () => hasSession.value && draft.value.trim().length > 0 && !chatStore.streaming,
+)
+
+onMounted(() => {
+  void initialize()
+})
+
+onUnmounted(() => {
+  chatStore.stopStreaming()
+})
+
+watch(
+  () => route.params.sessionId,
+  (value) => {
+    if (typeof value !== 'string' || !value) return
+    if (chatStore.currentSessionId !== null && String(chatStore.currentSessionId) === value) {
+      return
+    }
+    void openSession(value, false)
+  },
+)
+
+watch(
+  () => route.query.kb,
+  (value) => {
+    const kbId = typeof value === 'string' ? value : ''
+    if (!kbId || kbId === selectedKbId.value || !initialized.value) return
+    selectedKbId.value = kbId
+    void handleKbChange(kbId)
+  },
+)
+
+watch(
+  () => [
+    chatStore.messages.length,
+    chatStore.messages[chatStore.messages.length - 1]?.content ?? '',
+  ],
+  () => {
+    void scrollToBottom()
+  },
+  { flush: 'post' },
+)
+
+async function initialize(): Promise<void> {
+  chatStore.reset()
+  if (!kbStore.items.length) {
+    await kbStore.fetchList()
+  }
+
+  const queryKb = typeof route.query.kb === 'string' ? route.query.kb : ''
+  const firstKb = kbStore.items[0] ? String(kbStore.items[0].id) : ''
+  selectedKbId.value = queryKb || firstKb
+
+  if (selectedKbId.value) {
+    await chatStore.fetchSessions(selectedKbId.value)
+  }
+
+  const routeSession = typeof route.params.sessionId === 'string' ? route.params.sessionId : ''
+  if (routeSession) {
+    await openSession(routeSession, false)
+  } else if (chatStore.sessions.length) {
+    await openSession(String(chatStore.sessions[0].id), false)
+  }
+
+  initialized.value = true
+  await scrollToBottom()
+}
+
+async function handleKbChange(value: unknown): Promise<void> {
+  const kbId = typeof value === 'string' ? value : String(value ?? '')
+  selectedKbId.value = kbId
+  selectedSessionId.value = ''
+  draft.value = ''
+  chatStore.reset()
+
+  if (kbId) {
+    await chatStore.fetchSessions(kbId)
+    if (chatStore.sessions.length) {
+      await openSession(String(chatStore.sessions[0].id), false)
+    }
+  }
+
+  void router.replace({ name: 'chat', query: kbId ? { kb: kbId } : {} })
+  await scrollToBottom()
+}
+
+async function openSession(sessionId: string, updateRoute = true): Promise<void> {
+  selectedSessionId.value = sessionId
+  await chatStore.selectSession(sessionId)
+
+  if (updateRoute) {
+    void router.replace({
+      name: 'chat-session',
+      params: { sessionId },
+      query: selectedKbId.value ? { kb: selectedKbId.value } : {},
+    })
+  }
+  await scrollToBottom()
+}
+
+function handleSelectSession(session: ChatSession): void {
+  void openSession(String(session.id))
+}
+
+async function handleCreateSession(): Promise<void> {
+  if (!selectedKbId.value) {
+    ElMessage.warning('请先选择知识库')
+    return
+  }
+  if (creating.value) return
+
+  creating.value = true
+  try {
+    const session = await chatStore.createSession(selectedKbId.value, '新对话')
+    selectedSessionId.value = String(session.id)
+    draft.value = ''
+    void router.replace({
+      name: 'chat-session',
+      params: { sessionId: String(session.id) },
+      query: { kb: selectedKbId.value },
+    })
+    await scrollToBottom()
+  } catch (error) {
+    ElMessage.error(toApiError(error).message)
+  } finally {
+    creating.value = false
+  }
+}
+
+async function handleSend(): Promise<void> {
+  const content = draft.value.trim()
+  if (!content || !hasSession.value || chatStore.streaming) return
+
+  draft.value = ''
+  try {
+    await chatStore.sendMessage(content)
+  } catch (error) {
+    const apiError = toApiError(error)
+    if (apiError.code !== 'aborted') {
+      ElMessage.error(apiError.message)
+    }
+  }
+  await scrollToBottom()
+}
+
+function handleComposerKeydown(event: Event): void {
+  if (!(event instanceof KeyboardEvent)) return
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  void handleSend()
+}
+
+function handleStop(): void {
+  chatStore.stopStreaming()
+}
+
+async function reloadKnowledgeBases(): Promise<void> {
+  await kbStore.fetchList()
+  if (!kbStore.items.length) return
+  const fallback = selectedKbId.value || String(kbStore.items[0].id)
+  selectedKbId.value = fallback
+  await handleKbChange(fallback)
+}
+
+function goCreateKb(): void {
+  void router.push({ name: 'knowledge-bases' })
+}
+
+async function scrollToBottom(): Promise<void> {
+  await nextTick()
+  const element = messageListRef.value
+  if (element) {
+    element.scrollTop = element.scrollHeight
+  }
+}
+</script>
+
+<template>
+  <div class="chat-page panel">
+    <aside class="session-panel">
+      <div class="session-head">
+        <el-select
+          v-model="selectedKbId"
+          placeholder="选择知识库"
+          :disabled="kbStore.loading || !kbStore.items.length"
+          class="kb-select"
+          @change="handleKbChange"
+        >
+          <el-option
+            v-for="kb in kbStore.items"
+            :key="kb.id"
+            :label="kb.name"
+            :value="String(kb.id)"
+          />
+        </el-select>
+        <el-button
+          type="primary"
+          class="new-session-btn"
+          :icon="Plus"
+          :loading="creating"
+          :disabled="!selectedKbId || chatStore.streaming"
+          @click="handleCreateSession"
+        >
+          新建会话
+        </el-button>
+      </div>
+
+      <div class="session-list">
+        <div v-if="!initialized || chatStore.sessionsLoading" class="session-loading">
+          <el-skeleton :rows="4" animated />
+        </div>
+
+        <el-alert
+          v-else-if="chatStore.sessionsError"
+          :title="chatStore.sessionsError"
+          type="error"
+          :closable="false"
+          show-icon
+        >
+          <el-button link type="primary" @click="reloadKnowledgeBases">重新加载</el-button>
+        </el-alert>
+
+        <el-alert
+          v-else-if="kbStore.error"
+          :title="kbStore.error"
+          type="error"
+          :closable="false"
+          show-icon
+        >
+          <el-button link type="primary" @click="reloadKnowledgeBases">重新加载</el-button>
+        </el-alert>
+
+        <div v-else-if="!kbStore.items.length && !kbStore.loading" class="session-empty">
+          <el-icon class="empty-icon"><Collection /></el-icon>
+          <p class="empty-title">还没有知识库</p>
+          <p class="empty-desc">先创建知识库并上传文档，才能开始对话。</p>
+          <el-button type="primary" size="small" @click="goCreateKb">去创建知识库</el-button>
+        </div>
+
+        <div v-else-if="!chatStore.sessions.length" class="session-empty">
+          <el-icon class="empty-icon"><ChatDotRound /></el-icon>
+          <p class="empty-title">暂无会话</p>
+          <p class="empty-desc">点击上方「新建会话」开始提问。</p>
+        </div>
+
+        <button
+          v-for="session in chatStore.sessions"
+          :key="session.id"
+          type="button"
+          class="session-item"
+          :class="{ active: selectedSessionId === String(session.id) }"
+          @click="handleSelectSession(session)"
+        >
+          <span class="session-name">{{ session.title || '未命名会话' }}</span>
+          <span class="session-time">{{ formatDateTime(session.created_at) }}</span>
+        </button>
+      </div>
+    </aside>
+
+    <section class="chat-panel">
+      <header class="chat-head">
+        <div class="chat-heading">
+          <span class="chat-title">{{ sessionTitle }}</span>
+          <span class="chat-sub">
+            {{ currentKb ? `知识库：${currentKb.name}` : '请选择知识库' }}
+          </span>
+        </div>
+        <div class="chat-actions">
+          <el-tag v-if="chatStore.streaming" type="warning" effect="light" round size="small">
+            生成中
+          </el-tag>
+          <el-button
+            v-if="chatStore.streaming"
+            size="small"
+            :icon="VideoPause"
+            @click="handleStop"
+          >
+            停止
+          </el-button>
+        </div>
+      </header>
+
+      <div ref="messageListRef" class="message-list">
+        <div v-if="!selectedKbId" class="conversation-empty">
+          <el-icon class="welcome-icon"><Collection /></el-icon>
+          <h3>请选择知识库</h3>
+          <p>在左上角选择知识库后即可开始对话。</p>
+        </div>
+
+        <div v-else-if="chatStore.messagesLoading" class="message-loading">
+          <el-skeleton :rows="5" animated />
+        </div>
+
+        <div v-else-if="!hasSession" class="conversation-empty">
+          <el-icon class="welcome-icon"><ChatDotRound /></el-icon>
+          <h3>开始新的对话</h3>
+          <p>创建会话后即可基于「{{ currentKb?.name || '当前知识库' }}」提问。</p>
+          <el-button
+            type="primary"
+            :icon="Plus"
+            :disabled="chatStore.streaming"
+            @click="handleCreateSession"
+          >
+            新建会话
+          </el-button>
+        </div>
+
+        <template v-else>
+          <el-alert
+            v-if="chatStore.messagesError"
+            :title="chatStore.messagesError"
+            type="error"
+            show-icon
+            :closable="false"
+            class="chat-alert"
+          />
+
+          <div v-if="!chatStore.messages.length" class="conversation-empty">
+            <el-icon class="welcome-icon"><MagicStick /></el-icon>
+            <h3>开始新的对话</h3>
+            <p>
+              基于「{{ currentKb?.name || '当前知识库' }}」中的文档回答问题，并在下方展示引用来源。
+            </p>
+          </div>
+
+          <div
+            v-for="(message, index) in chatStore.messages"
+            :key="`${message.id}-${index}`"
+            class="message-row"
+            :class="message.role === 'user' ? 'from-user' : 'from-assistant'"
+          >
+            <el-avatar v-if="message.role === 'user'" :size="34" class="avatar-user">
+              我
+            </el-avatar>
+            <el-avatar v-else :size="34" class="avatar-assistant">
+              <el-icon><MagicStick /></el-icon>
+            </el-avatar>
+
+            <div class="message-body">
+              <div class="bubble" :class="message.role">
+                <p v-if="message.content" class="message-text">
+                  {{ message.content }}
+                  <span
+                    v-if="
+                      chatStore.streaming &&
+                      message.role === 'assistant' &&
+                      index === chatStore.messages.length - 1
+                    "
+                    class="stream-cursor"
+                  />
+                </p>
+                <div
+                  v-else-if="
+                    chatStore.streaming &&
+                    message.role === 'assistant' &&
+                    index === chatStore.messages.length - 1
+                  "
+                  class="typing"
+                >
+                  <span />
+                  <span />
+                  <span />
+                </div>
+                <p v-else class="message-text muted">（无内容）</p>
+
+                <CitationList
+                  v-if="
+                    message.role === 'assistant' &&
+                    message.citations &&
+                    message.citations.length
+                  "
+                  :citations="message.citations"
+                />
+              </div>
+
+              <div class="message-meta">
+                <span>{{ message.role === 'user' ? '你' : 'AI 助手' }}</span>
+                <span v-if="message.created_at">{{ formatDateTime(message.created_at) }}</span>
+              </div>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <footer class="composer">
+        <el-alert
+          v-if="chatStore.streamError"
+          :title="chatStore.streamError"
+          type="error"
+          show-icon
+          :closable="false"
+          class="composer-alert"
+        />
+
+        <el-input
+          v-model="draft"
+          type="textarea"
+          :autosize="{ minRows: 1, maxRows: 5 }"
+          resize="none"
+          placeholder="输入问题，Enter 发送，Shift + Enter 换行"
+          :disabled="!hasSession || chatStore.streaming"
+          @keydown.enter.exact="handleComposerKeydown"
+        />
+
+        <div class="composer-bar">
+          <span class="composer-hint">答案由 AI 基于知识库生成，请注意核对引用内容。</span>
+          <div class="row">
+            <el-button v-if="chatStore.streaming" :icon="VideoPause" @click="handleStop">
+              停止生成
+            </el-button>
+            <el-button
+              type="primary"
+              :icon="Promotion"
+              :loading="chatStore.streaming"
+              :disabled="!canSend"
+              @click="handleSend"
+            >
+              发送
+            </el-button>
+          </div>
+        </div>
+      </footer>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.chat-page {
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  height: calc(100vh - 128px);
+  min-height: 540px;
+  overflow: hidden;
+}
+
+.session-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--app-border);
+  background: #fbfcff;
+}
+
+.session-head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-bottom: 1px solid var(--app-border);
+}
+
+.kb-select {
+  width: 100%;
+}
+
+.new-session-btn {
+  width: 100%;
+}
+
+.session-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px;
+}
+
+.session-loading {
+  padding: 8px;
+}
+
+.session-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease;
+}
+
+.session-item:hover {
+  background: #f1f5fd;
+}
+
+.session-item.active {
+  background: rgba(59, 108, 246, 0.1);
+}
+
+.session-name {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--app-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-item.active .session-name {
+  color: var(--app-primary);
+  font-weight: 600;
+}
+
+.session-time {
+  font-size: 11.5px;
+  color: var(--app-muted);
+}
+
+.session-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 42px 18px;
+  text-align: center;
+}
+
+.empty-icon {
+  font-size: 30px;
+  color: #b9c6dd;
+  margin-bottom: 4px;
+}
+
+.empty-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.empty-desc {
+  font-size: 12px;
+  color: var(--app-muted);
+  line-height: 1.6;
+  margin-bottom: 8px;
+}
+
+.chat-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--app-surface);
+}
+
+.chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--app-border);
+}
+
+.chat-heading {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chat-title {
+  font-size: 15px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-sub {
+  font-size: 12px;
+  color: var(--app-muted);
+}
+
+.chat-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.message-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 26px;
+  background:
+    radial-gradient(800px 300px at 50% -10%, rgba(79, 124, 255, 0.05), transparent 70%),
+    #f8fafd;
+}
+
+.message-loading {
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+.chat-alert,
+.composer-alert {
+  margin-bottom: 14px;
+  border-radius: var(--app-radius-sm);
+}
+
+.composer-alert {
+  margin-bottom: 10px;
+}
+
+.message-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 880px;
+  margin: 0 auto 20px;
+}
+
+.message-row.from-user {
+  flex-direction: row-reverse;
+}
+
+.avatar-user {
+  flex: none;
+  background: #3b6cf6;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.avatar-assistant {
+  flex: none;
+  background: linear-gradient(135deg, #4f7cff 0%, #7c4dff 100%);
+  color: #fff;
+}
+
+.message-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 78%;
+}
+
+.from-user .message-body {
+  align-items: flex-end;
+}
+
+.bubble {
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--app-border);
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(31, 45, 61, 0.04);
+}
+
+.bubble.user {
+  border-color: #3b6cf6;
+  background: #3b6cf6;
+  color: #fff;
+}
+
+.bubble.assistant {
+  border-top-left-radius: 4px;
+}
+
+.bubble.user {
+  border-top-right-radius: 4px;
+}
+
+.message-text {
+  font-size: 14px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.message-text.muted {
+  color: var(--app-muted);
+}
+
+.message-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  padding: 0 4px;
+  font-size: 11.5px;
+  color: var(--app-muted);
+}
+
+.from-user .message-meta {
+  justify-content: flex-end;
+}
+
+.stream-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 14px;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--app-primary);
+  animation: blink 1s steps(2, start) infinite;
+}
+
+.typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+.typing span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #b9c6dd;
+  animation: typing-bounce 1.2s infinite ease-in-out;
+}
+
+.typing span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.typing span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+@keyframes typing-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.6;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+.conversation-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 480px;
+  margin: 8vh auto 0;
+  text-align: center;
+  color: var(--app-muted);
+}
+
+.welcome-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 58px;
+  margin-bottom: 6px;
+  border-radius: 18px;
+  font-size: 26px;
+  color: var(--app-primary);
+  background: rgba(59, 108, 246, 0.1);
+}
+
+.conversation-empty h3 {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--app-text);
+}
+
+.conversation-empty p {
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.conversation-empty .el-button {
+  margin-top: 8px;
+}
+
+.composer {
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--app-border);
+  background: var(--app-surface);
+}
+
+.composer :deep(.el-textarea__inner) {
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.7;
+  box-shadow: 0 0 0 1px var(--app-border) inset;
+}
+
+.composer :deep(.el-textarea__inner:focus) {
+  box-shadow: 0 0 0 1px var(--app-primary) inset;
+}
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.composer-hint {
+  font-size: 11.5px;
+  color: var(--app-muted);
+}
+
+@media (max-width: 1100px) {
+  .chat-page {
+    grid-template-columns: 232px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .chat-page {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: calc(100vh - 96px);
+  }
+
+  .session-panel {
+    max-height: 190px;
+    border-right: none;
+    border-bottom: 1px solid var(--app-border);
+  }
+
+  .session-head {
+    flex-direction: row;
+    padding: 10px 12px;
+  }
+
+  .new-session-btn {
+    width: auto;
+    flex: none;
+  }
+
+  .session-list {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 8px 12px;
+  }
+
+  .session-item {
+    width: 180px;
+    flex: none;
+    margin-bottom: 0;
+    background: #f5f8ff;
+  }
+
+  .session-empty,
+  .session-loading {
+    display: none;
+  }
+
+  .message-list {
+    padding: 16px;
+  }
+
+  .message-body {
+    max-width: 84%;
+  }
+
+  .composer {
+    padding: 12px 14px 14px;
+  }
+
+  .composer-hint {
+    display: none;
+  }
+}
+</style>
