@@ -3,8 +3,11 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import {
   ChatDotRound,
+  Close,
   Collection,
+  Link,
   MagicStick,
+  Paperclip,
   Plus,
   Promotion,
   VideoPause,
@@ -13,10 +16,11 @@ import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 
 import { toApiError } from '@/api/http'
+import AttachmentGallery from '@/components/AttachmentGallery.vue'
 import CitationList from '@/components/CitationList.vue'
 import { useChatStore } from '@/stores/chat'
 import { useKnowledgeBaseStore } from '@/stores/knowledgeBase'
-import type { ChatSession } from '@/types'
+import type { ChatSession, SendMessageAttachment } from '@/types'
 import { formatDateTime } from '@/utils/format'
 
 const route = useRoute()
@@ -28,6 +32,12 @@ const selectedKbId = ref('')
 const selectedSessionId = ref('')
 const draft = ref('')
 const creating = ref(false)
+const pendingImages = ref<PendingImage[]>([])
+const pendingLinks = ref<string[]>([])
+const linkDraft = ref('')
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const dragging = ref(false)
+let pendingKey = 0
 const initialized = ref(false)
 const messageListRef = ref<HTMLElement | null>(null)
 
@@ -42,9 +52,21 @@ const sessionTitle = computed(() => {
   return selectedSessionId.value ? '历史会话' : '新对话'
 })
 
-const canSend = computed(
-  () => hasSession.value && draft.value.trim().length > 0 && !chatStore.streaming,
+const hasPendingAttachment = computed(
+  () => pendingImages.value.length > 0 || pendingLinks.value.length > 0,
 )
+
+const canSend = computed(
+  () =>
+    hasSession.value &&
+    (draft.value.trim().length > 0 || hasPendingAttachment.value) &&
+    !chatStore.streaming,
+)
+
+/** 单张截图上限与后端 VISION_MAX_IMAGE_BYTES 默认值保持一致。 */
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024
+const MAX_ATTACHMENTS = 3
+const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 
 onMounted(() => {
   void initialize()
@@ -174,11 +196,23 @@ async function handleCreateSession(): Promise<void> {
 
 async function handleSend(): Promise<void> {
   const content = draft.value.trim()
-  if (!content || !hasSession.value || chatStore.streaming) return
+  if ((!content && !hasPendingAttachment.value) || !hasSession.value || chatStore.streaming) return
+
+  const attachments: SendMessageAttachment[] = [
+    ...pendingImages.value.map((item) => ({
+      kind: 'image' as const,
+      filename: item.name,
+      media_type: item.mediaType,
+      data_base64: item.base64,
+    })),
+    ...pendingLinks.value.map((url) => ({ kind: 'link' as const, url })),
+  ]
 
   draft.value = ''
+  pendingImages.value = []
+  pendingLinks.value = []
   try {
-    await chatStore.sendMessage(content)
+    await chatStore.sendMessage(content, attachments)
   } catch (error) {
     const apiError = toApiError(error)
     if (apiError.code !== 'aborted') {
@@ -197,6 +231,121 @@ function handleComposerKeydown(event: Event): void {
 
 function handleStop(): void {
   chatStore.stopStreaming()
+}
+
+interface PendingImage {
+  key: string
+  name: string
+  mediaType: string
+  dataUrl: string
+  base64: string
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(reader.error ?? new Error('读取图片失败'))
+    reader.readAsDataURL(file)
+  })
+}
+
+/** 把图片文件转成待发送的预览（同一条消息最多 MAX_ATTACHMENTS 张）。 */
+async function addImageFiles(files: File[]): Promise<void> {
+  const remaining = MAX_ATTACHMENTS - pendingImages.value.length - pendingLinks.value.length
+  if (remaining <= 0) {
+    ElMessage.warning(`单条消息最多附带 ${MAX_ATTACHMENTS} 个附件`)
+    return
+  }
+
+  for (const file of files.slice(0, remaining)) {
+    if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) {
+      ElMessage.warning(`${file.name}：仅支持 PNG / JPEG / WebP / GIF 截图`)
+      continue
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      ElMessage.warning(`${file.name}：图片超过 8MB，请先压缩`)
+      continue
+    }
+    try {
+      const dataUrl = await fileToDataUrl(file)
+      const commaIndex = dataUrl.indexOf(',')
+      if (commaIndex < 0) continue
+      pendingKey += 1
+      pendingImages.value.push({
+        key: `pending-${pendingKey}`,
+        name: file.name || `screenshot-${pendingKey}.png`,
+        mediaType: file.type,
+        dataUrl,
+        base64: dataUrl.slice(commaIndex + 1),
+      })
+    } catch {
+      ElMessage.error(`${file.name}：读取失败`)
+    }
+  }
+}
+
+/** 支持 Ctrl+V 直接粘贴剪贴板里的截图，这是售后最常用的路径。 */
+function handleComposerPaste(event: ClipboardEvent): void {
+  const files = Array.from(event.clipboardData?.files ?? []).filter((file) =>
+    file.type.startsWith('image/'),
+  )
+  if (!files.length) return
+  event.preventDefault()
+  void addImageFiles(files)
+}
+
+function handleFileChange(event: Event): void {
+  if (!(event.target instanceof HTMLInputElement)) return
+  const files = Array.from(event.target.files ?? [])
+  void addImageFiles(files)
+  event.target.value = ''
+}
+
+function handleComposerDragOver(event: DragEvent): void {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  dragging.value = true
+}
+
+function handleComposerDragLeave(): void {
+  dragging.value = false
+}
+
+function handleComposerDrop(event: DragEvent): void {
+  event.preventDefault()
+  dragging.value = false
+  const files = Array.from(event.dataTransfer?.files ?? []).filter((file) =>
+    file.type.startsWith('image/'),
+  )
+  if (files.length) void addImageFiles(files)
+}
+
+function addPendingLink(): void {
+  const url = linkDraft.value.trim()
+  if (!url) return
+  if (!/^https?:\/\//i.test(url)) {
+    ElMessage.warning('请填写 http(s) 开头的面板链接')
+    return
+  }
+  if (pendingImages.value.length + pendingLinks.value.length >= MAX_ATTACHMENTS) {
+    ElMessage.warning(`单条消息最多附带 ${MAX_ATTACHMENTS} 个附件`)
+    return
+  }
+  if (pendingLinks.value.includes(url)) {
+    ElMessage.info('该链接已添加')
+    return
+  }
+  pendingLinks.value.push(url)
+  linkDraft.value = ''
+}
+
+function removePendingImage(index: number): void {
+  pendingImages.value.splice(index, 1)
+}
+
+function removePendingLink(index: number): void {
+  pendingLinks.value.splice(index, 1)
 }
 
 async function reloadKnowledgeBases(): Promise<void> {
@@ -383,6 +532,10 @@ async function scrollToBottom(): Promise<void> {
 
             <div class="message-body">
               <div class="bubble" :class="message.role">
+                <AttachmentGallery
+                  v-if="message.role === 'user' && message.attachments && message.attachments.length"
+                  :attachments="message.attachments"
+                />
                 <p v-if="message.content" class="message-text">
                   {{ message.content }}
                   <span
@@ -427,7 +580,13 @@ async function scrollToBottom(): Promise<void> {
         </template>
       </div>
 
-      <footer class="composer">
+      <footer
+        class="composer"
+        :class="{ dragging }"
+        @dragover="handleComposerDragOver"
+        @dragleave="handleComposerDragLeave"
+        @drop="handleComposerDrop"
+      >
         <el-alert
           v-if="chatStore.streamError"
           :title="chatStore.streamError"
@@ -437,15 +596,76 @@ async function scrollToBottom(): Promise<void> {
           class="composer-alert"
         />
 
+        <div v-if="pendingImages.length || pendingLinks.length" class="pending-strip">
+          <div v-for="(item, index) in pendingImages" :key="item.key" class="pending-image">
+            <img :src="item.dataUrl" :alt="item.name" />
+            <span class="pending-name">{{ item.name }}</span>
+            <el-button
+              link
+              :icon="Close"
+              class="pending-remove"
+              aria-label="移除截图"
+              @click="removePendingImage(index)"
+            />
+          </div>
+          <div v-for="(url, index) in pendingLinks" :key="url" class="pending-link">
+            <el-icon><Link /></el-icon>
+            <span class="pending-name">{{ url }}</span>
+            <el-button
+              link
+              :icon="Close"
+              class="pending-remove"
+              aria-label="移除链接"
+              @click="removePendingLink(index)"
+            />
+          </div>
+        </div>
+
+        <div v-if="dragging" class="drop-hint">松开以附上监控截图</div>
+
         <el-input
           v-model="draft"
           type="textarea"
           :autosize="{ minRows: 1, maxRows: 5 }"
           resize="none"
-          placeholder="输入问题，Enter 发送，Shift + Enter 换行"
+          placeholder="输入问题，Enter 发送，Shift + Enter 换行；可直接粘贴（Ctrl+V）截图"
           :disabled="!hasSession || chatStore.streaming"
           @keydown.enter.exact="handleComposerKeydown"
+          @paste="handleComposerPaste"
         />
+
+        <div class="composer-tools">
+          <input
+            ref="fileInputRef"
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            multiple
+            class="file-input"
+            @change="handleFileChange"
+          />
+          <el-button
+            :icon="Paperclip"
+            size="small"
+            :disabled="!hasSession || chatStore.streaming"
+            @click="fileInputRef?.click()"
+          >
+            上传截图
+          </el-button>
+          <el-input
+            v-model="linkDraft"
+            size="small"
+            placeholder="粘贴 Grafana 面板链接"
+            class="link-input"
+            :disabled="!hasSession || chatStore.streaming"
+            @keydown.enter.prevent="addPendingLink"
+          />
+          <el-button size="small" :icon="Link" :disabled="!linkDraft.trim()" @click="addPendingLink">
+            添加链接
+          </el-button>
+          <span class="composer-tip">
+            可附带 {{ MAX_ATTACHMENTS }} 个附件，截图会由视觉模型解析成结构化事实
+          </span>
+        </div>
 
         <div class="composer-bar">
           <span class="composer-hint">答案由 AI 基于知识库生成，请注意核对引用内容。</span>
@@ -850,6 +1070,80 @@ async function scrollToBottom(): Promise<void> {
   justify-content: space-between;
   gap: 12px;
   margin-top: 10px;
+}
+
+.composer.dragging {
+  border-color: var(--app-primary);
+  box-shadow: 0 0 0 2px rgba(59, 108, 246, 0.18) inset;
+}
+
+.pending-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.pending-image,
+.pending-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: #fbfcff;
+  max-width: 320px;
+}
+
+.pending-image img {
+  width: 42px;
+  height: 32px;
+  border-radius: 5px;
+  object-fit: cover;
+}
+
+.pending-name {
+  font-size: 11.5px;
+  color: var(--app-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pending-remove {
+  flex: 0 0 auto;
+}
+
+.drop-hint {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border: 1px dashed var(--app-primary);
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--app-primary);
+  text-align: center;
+}
+
+.composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.file-input {
+  display: none;
+}
+
+.link-input {
+  max-width: 280px;
+}
+
+.composer-tip {
+  font-size: 11.5px;
+  color: var(--app-muted);
 }
 
 .composer-hint {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Document } from '@element-plus/icons-vue'
+import { Document, Link, PictureFilled } from '@element-plus/icons-vue'
 
 import type { Citation } from '@/types'
 import { formatPageLabel, formatScore } from '@/utils/format'
@@ -7,6 +7,15 @@ import { formatPageLabel, formatScore } from '@/utils/format'
 defineProps<{
   citations: Citation[]
 }>()
+
+function isDocument(citation: Citation): boolean {
+  return (citation.source_type ?? 'document') === 'document'
+}
+
+function sourceLabel(citation: Citation): string {
+  if (isDocument(citation)) return ''
+  return citation.source_type === 'link' ? '面板链接' : '观测证据'
+}
 </script>
 
 <template>
@@ -19,28 +28,59 @@ defineProps<{
     <el-collapse class="citation-collapse">
       <el-collapse-item
         v-for="(citation, index) in citations"
-        :key="`${citation.chunk_id}-${index}`"
+        :key="`${citation.attachment_id ?? citation.chunk_id}-${index}`"
         :name="String(index)"
       >
         <template #title>
           <div class="citation-title">
-            <el-icon class="doc-icon"><Document /></el-icon>
-            <span class="doc-name">{{ citation.document_name || '未知文档' }}</span>
-            <el-tag size="small" type="info" effect="plain">
-              {{ formatPageLabel(citation.page) }}
+            <el-icon class="doc-icon">
+              <Document v-if="isDocument(citation)" />
+              <Link v-else-if="citation.source_type === 'link'" />
+              <PictureFilled v-else />
+            </el-icon>
+            <el-tag
+              v-if="!isDocument(citation)"
+              size="small"
+              type="warning"
+              effect="plain"
+            >
+              {{ sourceLabel(citation) }}{{ citation.label ? ` · ${citation.label}` : '' }}
             </el-tag>
-            <el-tag size="small" type="success" effect="plain">
-              相关度 {{ formatScore(citation.score) }}
-            </el-tag>
+            <span class="doc-name">{{ citation.document_name || '未知来源' }}</span>
+            <template v-if="isDocument(citation)">
+              <el-tag size="small" type="info" effect="plain">
+                {{ formatPageLabel(citation.page) }}
+              </el-tag>
+              <el-tag size="small" type="success" effect="plain">
+                相关度 {{ formatScore(citation.score) }}
+              </el-tag>
+            </template>
           </div>
         </template>
         <p class="citation-snippet">{{ citation.snippet || '（无片段内容）' }}</p>
+        <a
+          v-if="citation.source_type === 'link' && citation.document_name"
+          class="citation-link"
+          :href="citation.document_name"
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          打开面板
+        </a>
       </el-collapse-item>
     </el-collapse>
   </div>
 </template>
 
 <style scoped>
+.citation-link {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--app-primary);
+  text-decoration: none;
+}
+
 .citations {
   margin-top: 14px;
   padding-top: 12px;

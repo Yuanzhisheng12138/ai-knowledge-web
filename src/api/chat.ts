@@ -1,5 +1,6 @@
 import type {
   ApiErrorBody,
+  ChatAttachmentsPayload,
   ChatCitationsPayload,
   ChatDeltaPayload,
   ChatDonePayload,
@@ -10,6 +11,7 @@ import type {
   CreateChatSessionPayload,
   EntityId,
   ListResponse,
+  SendMessageAttachment,
   SendMessagePayload,
 } from '@/types'
 import { parseSseData, SseParser, type ServerSentEvent } from '@/utils/sse'
@@ -40,6 +42,8 @@ export const chatApi = {
 
 export interface ChatStreamHandlers {
   onDelta?: (content: string) => void
+  /** 视觉模型对截图的抽取结果（早于 citations 推送）。 */
+  onAttachments?: (messageId: string, attachments: ChatAttachmentsPayload['attachments']) => void
   onCitations?: (citations: Citation[]) => void
   onDone?: (messageId: string) => void
   /** 流建立后发生的错误会先回调，再以 ApiError 形式 reject。 */
@@ -81,6 +85,7 @@ async function readErrorBody(response: Response): Promise<ApiError> {
 export async function streamChatMessage(
   sessionId: EntityId,
   content: string,
+  attachments: SendMessageAttachment[] | undefined,
   handlers: ChatStreamHandlers = {},
   signal?: AbortSignal,
 ): Promise<void> {
@@ -95,6 +100,9 @@ export async function streamChatMessage(
   }
 
   const payload: SendMessagePayload = { content }
+  if (attachments && attachments.length) {
+    payload.attachments = attachments
+  }
 
   const reportError = (error: ApiError): ApiError => {
     handlers.onError?.(error)
@@ -130,6 +138,11 @@ export async function streamChatMessage(
       case 'delta': {
         const data = parseSseData<ChatDeltaPayload>(event.data)
         if (data?.content) handlers.onDelta?.(data.content)
+        break
+      }
+      case 'attachments': {
+        const data = parseSseData<ChatAttachmentsPayload>(event.data)
+        if (data?.attachments) handlers.onAttachments?.(data.message_id, data.attachments)
         break
       }
       case 'citations': {
@@ -171,4 +184,25 @@ export async function streamChatMessage(
   } finally {
     reader.releaseLock()
   }
+}
+
+/**
+ * 取回附件原图并转成 object URL。
+ * 鉴权走 Authorization 头，因此不能直接用 <img src> 指向接口地址。
+ */
+export async function fetchAttachmentObjectUrl(attachmentId: EntityId): Promise<string> {
+  const url = `${getApiBaseUrl()}/attachments/${encodeURIComponent(String(attachmentId))}/content`
+  const token = getToken()
+  const headers: Record<string, string> = {}
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+
+  const response = await fetch(url, { headers })
+  if (!response.ok) {
+    if (response.status === 401) notifyUnauthorized()
+    throw new ApiError(`加载截图失败（HTTP ${response.status}）`, 'attachment_load_failed', response.status)
+  }
+  const blob = await response.blob()
+  return URL.createObjectURL(blob)
 }
