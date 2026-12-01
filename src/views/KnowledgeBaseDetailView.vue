@@ -335,7 +335,7 @@ function reload(): void {
             drag
             :show-file-list="false"
             :disabled="uploading"
-            accept=".pdf,.doc,.docx,.txt,.md,.markdown"
+            accept=".pdf,.doc,.docx,.xlsx,.xlsm,.csv,.tsv,.txt,.md,.markdown"
             :http-request="handleUpload"
           >
             <el-icon class="upload-icon"><UploadFilled /></el-icon>
@@ -344,7 +344,7 @@ function reload(): void {
             </div>
             <template #tip>
               <div class="el-upload__tip">
-                支持 PDF / Word / Markdown / TXT，单次上传一个文件；上传后自动进入解析流水线。
+                支持 PDF / Word / Excel / CSV / Markdown / TXT，单次上传一个文件；上传后自动进入解析流水线。表格类文件每个工作表或整份 CSV 会解析为表格块，超大文件仅解析前 2000 行 / 60 列。
               </div>
             </template>
           </el-upload>
