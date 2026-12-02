@@ -4,7 +4,14 @@ import { defineStore } from 'pinia'
 
 import { chatApi, streamChatMessage } from '@/api/chat'
 import { ApiError, toApiError } from '@/api/http'
-import type { ChatMessage, ChatSession, Citation, EntityId } from '@/types'
+import type {
+  ChatAttachment,
+  ChatMessage,
+  ChatSession,
+  Citation,
+  EntityId,
+  SendMessageAttachment,
+} from '@/types'
 
 function sameId(left: EntityId | null, right: EntityId): boolean {
   return left !== null && String(left) === String(right)
@@ -21,6 +28,12 @@ function normalizeCitations(value: unknown): Citation[] {
       /* 忽略无法解析的引用数据 */
     }
   }
+  return []
+}
+
+/** 后端未返回附件时统一成空数组，避免视图重复判空。 */
+function normalizeAttachments(value: unknown): ChatAttachment[] {
+  if (Array.isArray(value)) return value as ChatAttachment[]
   return []
 }
 
@@ -78,14 +91,29 @@ export const useChatStore = defineStore('chat', () => {
     messagesLoading.value = true
     try {
       const response = await chatApi.listMessages(sessionId)
+      if (!sameId(currentSessionId.value, sessionId)) return
       messages.value = (response.items ?? []).map((message) => ({
         ...message,
         citations: normalizeCitations(message.citations),
+        attachments: normalizeAttachments(message.attachments),
       }))
     } catch (error) {
-      messagesError.value = toApiError(error).message
+      if (sameId(currentSessionId.value, sessionId)) messagesError.value = toApiError(error).message
     } finally {
+      if (sameId(currentSessionId.value, sessionId)) messagesLoading.value = false
+    }
+  }
+
+  async function deleteSession(sessionId: EntityId): Promise<void> {
+    await chatApi.deleteSession(sessionId)
+    sessions.value = sessions.value.filter((item) => !sameId(item.id, sessionId))
+    if (sameId(currentSessionId.value, sessionId)) {
+      stopStreaming()
+      currentSessionId.value = null
+      messages.value = []
       messagesLoading.value = false
+      messagesError.value = null
+      streamError.value = null
     }
   }
 
@@ -96,13 +124,16 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  async function sendMessage(content: string): Promise<void> {
+  async function sendMessage(
+    content: string,
+    attachments: SendMessageAttachment[] = [],
+  ): Promise<void> {
     const sessionId = currentSessionId.value
     if (sessionId === null) {
       throw new ApiError('请先选择或创建会话', 'no_session')
     }
     const text = content.trim()
-    if (!text || streaming.value) return
+    if ((!text && !attachments.length) || streaming.value) return
 
     streamError.value = null
     localSequence += 1
@@ -111,8 +142,24 @@ export const useChatStore = defineStore('chat', () => {
       role: 'user',
       content: text,
       citations: [],
+      // 先占位，等后端推送 attachments 事件后补齐抽取结果。
+      attachments: attachments.map((item, index) => ({
+        id: `local-attachment-${index}`,
+        kind: item.kind,
+        label: item.kind === 'link' ? `链接${index + 1}` : `截图${index + 1}`,
+        filename: item.filename ?? '',
+        mime_type: item.media_type ?? '',
+        source_url: item.url ?? '',
+        ocr_status: 'pending',
+        ocr_model: '',
+        ocr_error: '',
+        evidence: null,
+        has_image: item.kind === 'image',
+      })),
       created_at: new Date().toISOString(),
     })
+    const userMessage = messages.value[messages.value.length - 1]
+
     localSequence += 1
     messages.value.push({
       id: `local-assistant-${localSequence}`,
@@ -132,9 +179,13 @@ export const useChatStore = defineStore('chat', () => {
       await streamChatMessage(
         sessionId,
         text,
+        attachments,
         {
           onDelta: (delta) => {
             assistant.content += delta
+          },
+          onAttachments: (_messageId, items) => {
+            userMessage.attachments = items
           },
           onCitations: (citations) => {
             assistant.citations = citations
@@ -186,6 +237,7 @@ export const useChatStore = defineStore('chat', () => {
     streamError,
     fetchSessions,
     createSession,
+    deleteSession,
     selectSession,
     sendMessage,
     stopStreaming,
