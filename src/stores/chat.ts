@@ -91,15 +91,29 @@ export const useChatStore = defineStore('chat', () => {
     messagesLoading.value = true
     try {
       const response = await chatApi.listMessages(sessionId)
+      if (!sameId(currentSessionId.value, sessionId)) return
       messages.value = (response.items ?? []).map((message) => ({
         ...message,
         citations: normalizeCitations(message.citations),
         attachments: normalizeAttachments(message.attachments),
       }))
     } catch (error) {
-      messagesError.value = toApiError(error).message
+      if (sameId(currentSessionId.value, sessionId)) messagesError.value = toApiError(error).message
     } finally {
+      if (sameId(currentSessionId.value, sessionId)) messagesLoading.value = false
+    }
+  }
+
+  async function deleteSession(sessionId: EntityId): Promise<void> {
+    await chatApi.deleteSession(sessionId)
+    sessions.value = sessions.value.filter((item) => !sameId(item.id, sessionId))
+    if (sameId(currentSessionId.value, sessionId)) {
+      stopStreaming()
+      currentSessionId.value = null
+      messages.value = []
       messagesLoading.value = false
+      messagesError.value = null
+      streamError.value = null
     }
   }
 
@@ -223,6 +237,7 @@ export const useChatStore = defineStore('chat', () => {
     streamError,
     fetchSessions,
     createSession,
+    deleteSession,
     selectSession,
     sendMessage,
     stopStreaming,

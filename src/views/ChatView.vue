@@ -5,6 +5,7 @@ import {
   ChatDotRound,
   Close,
   Collection,
+  Delete,
   Link,
   MagicStick,
   Paperclip,
@@ -12,7 +13,7 @@ import {
   Promotion,
   VideoPause,
 } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 
 import { toApiError } from '@/api/http'
@@ -32,6 +33,7 @@ const selectedKbId = ref('')
 const selectedSessionId = ref('')
 const draft = ref('')
 const creating = ref(false)
+const deletingId = ref('')
 const pendingImages = ref<PendingImage[]>([])
 const pendingLinks = ref<string[]>([])
 const linkDraft = ref('')
@@ -154,6 +156,7 @@ async function handleKbChange(value: unknown): Promise<void> {
 async function openSession(sessionId: string, updateRoute = true): Promise<void> {
   selectedSessionId.value = sessionId
   await chatStore.selectSession(sessionId)
+  if (selectedSessionId.value !== sessionId) return
 
   if (updateRoute) {
     void router.replace({
@@ -167,6 +170,36 @@ async function openSession(sessionId: string, updateRoute = true): Promise<void>
 
 function handleSelectSession(session: ChatSession): void {
   void openSession(String(session.id))
+}
+
+async function handleDeleteSession(session: ChatSession): Promise<void> {
+  const id = String(session.id)
+  if (deletingId.value || (chatStore.streaming && selectedSessionId.value === id)) return
+  deletingId.value = id
+  try {
+    await ElMessageBox.confirm(`确定删除「${session.title || '未命名会话'}」及其全部消息吗？删除后无法恢复。`, '删除对话', {
+      type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
+    })
+  } catch {
+    deletingId.value = ''
+    return
+  }
+  try {
+    await chatStore.deleteSession(session.id)
+    if (selectedSessionId.value === id) {
+      selectedSessionId.value = ''
+      draft.value = ''
+      pendingImages.value = []
+      pendingLinks.value = []
+      linkDraft.value = ''
+      await router.replace({ name: 'chat', query: selectedKbId.value ? { kb: selectedKbId.value } : {} })
+    }
+    ElMessage.success('对话已删除')
+  } catch (error) {
+    ElMessage.error(toApiError(error).message)
+  } finally {
+    deletingId.value = ''
+  }
 }
 
 async function handleCreateSession(): Promise<void> {
@@ -437,17 +470,23 @@ async function scrollToBottom(): Promise<void> {
           <p class="empty-desc">点击上方「新建会话」开始提问。</p>
         </div>
 
-        <button
+        <div
           v-for="session in chatStore.sessions"
           :key="session.id"
-          type="button"
           class="session-item"
           :class="{ active: selectedSessionId === String(session.id) }"
-          @click="handleSelectSession(session)"
         >
-          <span class="session-name">{{ session.title || '未命名会话' }}</span>
-          <span class="session-time">{{ formatDateTime(session.created_at) }}</span>
-        </button>
+          <button type="button" class="session-select" @click="handleSelectSession(session)">
+            <span class="session-name">{{ session.title || '未命名会话' }}</span>
+            <span class="session-time">{{ formatDateTime(session.created_at) }}</span>
+          </button>
+          <el-button class="session-delete" text circle :icon="Delete"
+            :aria-label="`删除对话：${session.title || '未命名会话'}`"
+            :title="chatStore.streaming && selectedSessionId === String(session.id) ? '请先停止生成再删除' : '删除对话'"
+            :loading="deletingId === String(session.id)"
+            :disabled="!!deletingId || (chatStore.streaming && selectedSessionId === String(session.id))"
+            @click.stop="handleDeleteSession(session)" />
+        </div>
       </div>
     </aside>
 
@@ -734,7 +773,8 @@ async function scrollToBottom(): Promise<void> {
 
 .session-item {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
   gap: 2px;
   width: 100%;
   margin-bottom: 4px;
@@ -748,6 +788,22 @@ async function scrollToBottom(): Promise<void> {
     background 0.18s ease,
     color 0.18s ease;
 }
+
+.session-select {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.session-select .session-name { max-width: 100%; }
+.session-delete { flex-shrink: 0; }
 
 .session-item:hover {
   background: #f1f5fd;

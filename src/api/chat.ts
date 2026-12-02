@@ -20,6 +20,10 @@ import { getToken } from '@/utils/storage'
 import { ApiError, getApiBaseUrl, http, notifyUnauthorized, toApiError } from './http'
 
 export const chatApi = {
+  deleteSession(sessionId: EntityId): Promise<void> {
+    return http.delete<void>(`/chat/sessions/${encodeURIComponent(String(sessionId))}`)
+  },
+
   /** POST /chat/sessions */
   createSession(payload: CreateChatSessionPayload): Promise<ChatSession> {
     return http.post<ChatSession>('/chat/sessions', payload)
