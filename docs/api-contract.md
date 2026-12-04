@@ -310,6 +310,28 @@ data: {"message_id":1000}
 - 收到 `error` 或非 2xx 时展示错误信息；若已有部分内容则保留并在末尾标注中断。
 - 用户在生成过程中点击「停止」会中止 `fetch`（`AbortController`），已生成内容保留。
 
+## Grafana 面板配置（前端映射）
+
+后端在 `/api/v1/knowledge-bases/{id}` 下提供 Grafana 面板配置接口，前端在知识库详情页
+「Grafana 监控」区块使用。完整字段定义见 `ai-knowledge-server/docs/api-contract.md`
+的「Grafana 面板配置」章节，这里只列前端用法。
+
+| 前端方法 | 后端接口 | 用途 |
+| --- | --- | --- |
+| `grafanaTargets(id)` | `GET /grafana-targets` | 别名列表（含 `editable`） |
+| `createGrafanaTarget` / `updateGrafanaTarget` | `POST` / `PUT` | 新建 / 编辑别名 |
+| `removeGrafanaTarget` | `DELETE /grafana-targets/{alias}` | 删除别名（预置别名禁用） |
+| `testGrafanaTarget` | `POST /grafana-targets/test` | 试取数，展示字段/值/时间 |
+| `listGrafanaPanels` | `POST /grafana-targets/panels` | 按看板 URL 列出可选面板 |
+| `grafanaMiniDashboards` 及 CRUD | `/grafana-mini-dashboards` | 精简看板管理 |
+
+两条前端侧的约定：
+
+- 别名格式校验使用 `src/utils/grafana.ts` 的 `grafanaAliasPattern`，
+  与后端规则一致（字母/数字开头，允许 `_`、`-`，最长 64）。
+- 对话页支持路由参数 `?grafana=<别名>&window=<窗口>` 预填 `/grafana` 命令，
+  窗口只接受 `15m` / `1h` / `6h` / `24h`；填充后会立即清除这两个参数。
+
 ## 前端文件映射
 
 | 契约模块 | 前端实现 |
