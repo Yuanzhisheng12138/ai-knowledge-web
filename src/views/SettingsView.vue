@@ -2,7 +2,6 @@
 import { computed, onMounted, ref } from 'vue'
 
 import { Cpu, InfoFilled, Key, Refresh } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
 
 import { getApiBaseUrl, toApiError } from '@/api/http'
 import { settingsApi, type ModelEndpoint, type ModelSettings } from '@/api/settings'
@@ -70,18 +69,13 @@ async function loadSettings(): Promise<void> {
 onMounted(() => {
   void loadSettings()
 })
-
-function handleRefresh(): void {
-  void loadSettings()
-  ElMessage.success('已刷新后端配置')
-}
 </script>
 
 <template>
   <div class="page">
-    <PageHeader title="设置" description="查看账号信息，以及后端实际生效的模型与检索配置（只读）。">
+    <PageHeader title="设置" description="查看账号信息、模型配置和检索参数。">
       <template #actions>
-        <el-button :icon="Refresh" :loading="loading" @click="handleRefresh">刷新</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="loadSettings">刷新</el-button>
       </template>
     </PageHeader>
 

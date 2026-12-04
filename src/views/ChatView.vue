@@ -21,6 +21,7 @@ import AttachmentGallery from '@/components/AttachmentGallery.vue'
 import CitationList from '@/components/CitationList.vue'
 import { useChatStore } from '@/stores/chat'
 import { useKnowledgeBaseStore } from '@/stores/knowledgeBase'
+import { grafanaAliasPattern } from '@/utils/grafana'
 import type { ChatSession, SendMessageAttachment } from '@/types'
 import { formatDateTime } from '@/utils/format'
 
@@ -129,6 +130,15 @@ async function initialize(): Promise<void> {
     await openSession(routeSession, false)
   } else if (chatStore.sessions.length) {
     await openSession(String(chatStore.sessions[0].id), false)
+  }
+
+  const alias = route.query.grafana
+  const window = route.query.window
+  if (hasSession.value && typeof alias === 'string' && grafanaAliasPattern.test(alias)
+    && typeof window === 'string' && ['15m', '1h', '6h', '24h'].includes(window)) {
+    draft.value = `/grafana ${alias} ${window}\n请分析这段时间内的主要变化和异常。`
+    const { grafana: _grafana, window: _window, ...query } = route.query
+    void router.replace({ query })
   }
 
   initialized.value = true
