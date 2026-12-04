@@ -698,7 +698,7 @@ function reload(): void {
           <el-form-item label="Grafana 基础链接">
             <el-input v-model="miniURL" type="textarea" :rows="2" maxlength="4096" :disabled="miniSaving"
               placeholder="粘贴外层 Grafana 看板链接" />
-            <span class="grafana-form-hint">对话会用链接的实例地址、看板 UID 和组织匹配此 mini Dashboard。</span>
+            <span class="grafana-form-hint">对话按看板 UID、组织和实例匹配模板。已设为互通的区域可以复用模板，取数使用粘贴的链接。</span>
           </el-form-item>
           <el-button :loading="miniLoading" :disabled="!miniURL.trim() || miniSaving" @click="fetchGrafanaPanels()">
             获取面板列表
@@ -717,7 +717,7 @@ function reload(): void {
               <template #default="{ row }">{{ row.selectable ? row.query_count + ' 条' : '暂不支持' }}</template>
             </el-table-column>
           </el-table>
-          <p class="grafana-form-hint">选中的面板保存为一组。对话中的 Grafana 链接为整组提供设备变量和时间范围。</p>
+          <p class="grafana-form-hint">选中的面板保存为一组。对话会依据故障描述和关键词选择相关面板，设备变量和时间来自粘贴的链接。</p>
         </div>
         <template #footer>
           <el-button :disabled="miniSaving" @click="miniVisible = false">取消</el-button>
